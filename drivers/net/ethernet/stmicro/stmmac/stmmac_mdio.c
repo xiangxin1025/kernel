@@ -19,6 +19,10 @@
 #include <linux/phy.h>
 #include <linux/property.h>
 #include <linux/slab.h>
+#ifdef CONFIG_DEBUG_FS
+#include <linux/seq_file.h>
+#include <linux/uaccess.h>
+#endif
 
 #include "dwxgmac2.h"
 #include "stmmac.h"
@@ -44,6 +48,183 @@
 #define MII_XGMAC_C22P_MASK		GENMASK(MII_XGMAC_MAX_C22ADDR, 0)
 #define MII_XGMAC_PA_SHIFT		16
 #define MII_XGMAC_DA_SHIFT		21
+
+static void stmmac_phy_reset_gpio_log(struct stmmac_priv *priv,
+				      struct gpio_desc *reset_gpio,
+				      const char *stage)
+{
+	int direction = gpiod_get_direction(reset_gpio);
+	int asserted = gpiod_get_value_cansleep(reset_gpio);
+	int raw = gpiod_get_raw_value_cansleep(reset_gpio);
+
+	dev_info(priv->device,
+		 "PHY reset GPIO %s: direction=%d (0=out,1=in), active_low=%d, logical_asserted=%d, raw_level=%d (%s)\n",
+		 stage, direction, gpiod_is_active_low(reset_gpio), asserted, raw,
+		 raw < 0 ? "read-error" : raw ? "physical-high" : "physical-low");
+}
+
+static int stmmac_phy_reset_sequence(struct stmmac_priv *priv,
+				     struct gpio_desc *reset_gpio,
+				     const u32 delays[3])
+{
+	int ret;
+
+	/* Logical 1 asserts reset; gpiolib applies the DT active-low flag. */
+	ret = gpiod_direction_output(reset_gpio, 0);
+	if (ret) {
+		dev_err(priv->device,
+			"PHY reset GPIO cannot switch to output: %d\n", ret);
+		return ret;
+	}
+
+	stmmac_phy_reset_gpio_log(priv, reset_gpio, "deassert-before-reset");
+	if (delays[0])
+		msleep(DIV_ROUND_UP(delays[0], 1000));
+
+	gpiod_set_value_cansleep(reset_gpio, 1);
+	stmmac_phy_reset_gpio_log(priv, reset_gpio, "assert");
+	if (delays[1])
+		msleep(DIV_ROUND_UP(delays[1], 1000));
+
+	gpiod_set_value_cansleep(reset_gpio, 0);
+	stmmac_phy_reset_gpio_log(priv, reset_gpio, "deassert");
+	if (delays[2])
+		msleep(DIV_ROUND_UP(delays[2], 1000));
+
+	return 0;
+}
+
+#ifdef CONFIG_DEBUG_FS
+static int stmmac_phy_reset_show(struct seq_file *seq, void *v)
+{
+	struct net_device *ndev = seq->private;
+	struct stmmac_priv *priv = netdev_priv(ndev);
+	struct gpio_desc *reset_gpio;
+	int direction;
+	int asserted;
+	int raw;
+
+	reset_gpio = gpiod_get_optional(priv->device, "snps,reset", GPIOD_ASIS);
+	if (IS_ERR(reset_gpio)) {
+		seq_printf(seq, "error: cannot acquire reset GPIO (%ld)\n",
+			   PTR_ERR(reset_gpio));
+		return 0;
+	}
+	if (!reset_gpio) {
+		seq_puts(seq, "error: snps,reset-gpio is not defined\n");
+		return 0;
+	}
+
+	direction = gpiod_get_direction(reset_gpio);
+	asserted = gpiod_get_value_cansleep(reset_gpio);
+	raw = gpiod_get_raw_value_cansleep(reset_gpio);
+
+	seq_printf(seq, "active_low: %d\n", gpiod_is_active_low(reset_gpio));
+	seq_printf(seq, "direction: %s (%d)\n",
+		   direction < 0 ? "error" : direction ? "input" : "output",
+		   direction);
+	seq_printf(seq, "logical_asserted: %d\n", asserted);
+	seq_printf(seq, "raw_level: %d\n", raw);
+	seq_printf(seq, "physical_level: %s\n",
+		   raw < 0 ? "read-error" : raw ? "high" : "low");
+	seq_puts(seq, "write_commands: high | low | pulse\n");
+
+	gpiod_put(reset_gpio);
+	return 0;
+}
+
+static int stmmac_phy_reset_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, stmmac_phy_reset_show, inode->i_private);
+}
+
+static ssize_t stmmac_phy_reset_write(struct file *file,
+				      const char __user *user_buf,
+				      size_t count, loff_t *ppos)
+{
+	struct seq_file *seq = file->private_data;
+	struct net_device *ndev = seq->private;
+	struct stmmac_priv *priv = netdev_priv(ndev);
+	struct gpio_desc *reset_gpio;
+	u32 delays[3] = { 0, 0, 0 };
+	char command_buf[16];
+	char *command;
+	int ret = 0;
+
+	if (!count || count >= sizeof(command_buf))
+		return -EINVAL;
+	if (copy_from_user(command_buf, user_buf, count))
+		return -EFAULT;
+	command_buf[count] = '\0';
+	command = strim(command_buf);
+
+	rtnl_lock();
+	if (netif_running(ndev)) {
+		netdev_err(ndev,
+			   "PHY reset GPIO test rejected: interface must be down\n");
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+
+	reset_gpio = gpiod_get_optional(priv->device, "snps,reset", GPIOD_ASIS);
+	if (IS_ERR(reset_gpio)) {
+		ret = PTR_ERR(reset_gpio);
+		netdev_err(ndev, "PHY reset GPIO test cannot acquire GPIO: %d\n",
+			   ret);
+		goto out_unlock;
+	}
+	if (!reset_gpio) {
+		netdev_err(ndev,
+			   "PHY reset GPIO test unavailable: snps,reset-gpio is absent\n");
+		ret = -ENOENT;
+		goto out_unlock;
+	}
+
+	if (!strcmp(command, "high")) {
+		ret = gpiod_direction_output_raw(reset_gpio, 1);
+		if (!ret)
+			stmmac_phy_reset_gpio_log(priv, reset_gpio,
+						    "debugfs-force-high");
+	} else if (!strcmp(command, "low")) {
+		ret = gpiod_direction_output_raw(reset_gpio, 0);
+		if (!ret)
+			stmmac_phy_reset_gpio_log(priv, reset_gpio,
+						    "debugfs-force-low");
+	} else if (!strcmp(command, "pulse")) {
+		device_property_read_u32_array(priv->device,
+					       "snps,reset-delays-us", delays,
+					       ARRAY_SIZE(delays));
+		netdev_info(ndev,
+			    "PHY reset GPIO debugfs pulse: delays=%u/%u/%u us\n",
+			    delays[0], delays[1], delays[2]);
+		ret = stmmac_phy_reset_sequence(priv, reset_gpio, delays);
+	} else {
+		netdev_err(ndev,
+			   "invalid PHY reset GPIO command '%s' (use high, low, or pulse)\n",
+			   command);
+		ret = -EINVAL;
+	}
+
+	if (ret)
+		netdev_err(ndev, "PHY reset GPIO command '%s' failed: %d\n",
+			   command, ret);
+
+	gpiod_put(reset_gpio);
+out_unlock:
+	rtnl_unlock();
+
+	return ret ? ret : count;
+}
+
+const struct file_operations stmmac_phy_reset_fops = {
+	.owner = THIS_MODULE,
+	.open = stmmac_phy_reset_open,
+	.read = seq_read,
+	.write = stmmac_phy_reset_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 static int stmmac_xgmac2_c45_format(struct stmmac_priv *priv, int phyaddr,
 				    int phyreg, u32 *hw_addr)
@@ -366,26 +547,33 @@ int stmmac_mdio_reset(struct mii_bus *bus)
 		reset_gpio = devm_gpiod_get_optional(priv->device,
 						     "snps,reset",
 						     GPIOD_OUT_LOW);
-		if (IS_ERR(reset_gpio))
+		if (IS_ERR(reset_gpio)) {
+			dev_err(priv->device,
+				"PHY reset GPIO request failed: %ld\n",
+				PTR_ERR(reset_gpio));
 			return PTR_ERR(reset_gpio);
+		}
 
 		device_property_read_u32_array(priv->device,
 					       "snps,reset-delays-us",
 					       delays, ARRAY_SIZE(delays));
 
-		if (delays[0])
-			msleep(DIV_ROUND_UP(delays[0], 1000));
+		if (reset_gpio) {
+			int ret;
 
-		gpiod_set_value_cansleep(reset_gpio, 1);
-		if (delays[1])
-			msleep(DIV_ROUND_UP(delays[1], 1000));
+			dev_info(priv->device,
+				 "PHY reset GPIO sequence start: delays=%u/%u/%u us\n",
+				 delays[0], delays[1], delays[2]);
+			ret = stmmac_phy_reset_sequence(priv, reset_gpio, delays);
 
-		gpiod_set_value_cansleep(reset_gpio, 0);
-		if (delays[2])
-			msleep(DIV_ROUND_UP(delays[2], 1000));
-
-		/* put reset gpio resource for next time */
-		devm_gpiod_put(priv->device, reset_gpio);
+			/* Put the resource so debugfs and later resets can request it. */
+			devm_gpiod_put(priv->device, reset_gpio);
+			if (ret)
+				return ret;
+		} else {
+			dev_warn(priv->device,
+				 "PHY reset GPIO is not defined; reset sequence skipped\n");
+		}
 	}
 #endif
 

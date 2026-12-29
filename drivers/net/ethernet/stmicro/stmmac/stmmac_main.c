@@ -4682,6 +4682,10 @@ static void stmmac_init_fs(struct net_device *dev)
 	debugfs_create_file("dma_cap", 0444, priv->dbgfs_dir, dev,
 			    &stmmac_dma_cap_fops);
 
+	/* Entry to inspect and manually test the external PHY reset GPIO. */
+	debugfs_create_file("phy_reset", 0600, priv->dbgfs_dir, dev,
+			    &stmmac_phy_reset_fops);
+
 	rtnl_unlock();
 }
 
