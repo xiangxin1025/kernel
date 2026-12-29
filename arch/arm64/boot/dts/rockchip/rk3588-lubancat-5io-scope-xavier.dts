@@ -20,6 +20,26 @@
 #include "rk3588-linux.dtsi"
 
 /*
+ * 本文件按扩展板接口表配置电源使能、风扇和状态检测引脚。以下注释
+ * 与实际 pinctrl/regulator 配置保持一致：
+ *
+ *  GPIO4_A3  CN20 下层 USB3.0/HDC 调试口 TYPEC_VBUS_EN，高电平开启 5 V；
+ *  GPIO4_A4  CN20 上层 USB3.0 USB30_OTG_PWR_EN，高电平开启 5 V；
+ *  GPIO4_A5  CN26 USB2.0 HUB/摄像头 USB20_HUB_PWR_EN，高电平开启 5 V；
+ *  GPIO3_D0  CN21 USB2.0 接口电源，高电平开启 5 V；
+ *  GPIO1_C4  CN10 FAN_CTRL/PWM11_IR_M2，高电平开启风扇（静态 GPIO）；
+ *  GPIO2_C2  CN22A/CN23 上层子板供电 GMAC0_RXD1，高电平开启 5 V；
+ *  GPIO1_B0  CN22A/CN23 下层 14 寸 HDMI 显示屏供电，高电平开启；
+ *  GPIO1_B1  CN24 上层 RK3568 供电，高电平开启；
+ *  GPIO3_D5  SPK_CTR，高电平开启功放；
+ *  GPIO2_C5/M2PCIE_PWR_EN、GPIO4_B1/PCIE30X2_PRSNTn
+ *             为状态检测脚，输入并启用内部上拉。
+ *
+ * “高电平”表示输出逻辑 1，驱动外部负载开关的 EN 脚；并不表示
+ * RK3588 GPIO 输出 5 V。regulator 节点中的 5 V 数值描述的是被控电源轨。
+ */
+
+/*
  * Display
  * 四屏异显(4K+4K+4K+2K)分配方案:
  *   hdmi0  4K			-->  vp0
@@ -33,7 +53,7 @@
  */
 /* 四屏异显(4K+4K+4K+2K), dp0与dsi0只能二选一 */
 #include "rk3588-lubancat-5io-hdmi0-vp0.dtsi"
-// #include "rk3588-lubancat-5io-hdmi1-vp1.dtsi"
+#include "rk3588-lubancat-5io-hdmi1-vp1.dtsi"
 // #include "rk3588-lubancat-5io-dp0-vp2.dtsi"
 // #include "rk3588-lubancat-5io-dsi0-vp2-1080p.dtsi"
 // #include "rk3588-lubancat-5io-dsi1-vp3-1080p.dtsi"
@@ -153,6 +173,41 @@
 		vin-supply = <&vcc4v0_sys>;
 	};
 
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		clocks = <&hym8563>;
+		clock-names = "ext_clock";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_enable_h>;
+		reset-gpios = <&gpio4 RK_PC4 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <200>;
+		power-off-delay-us = <10000>;
+	};
+
+	wireless_wlan: wireless-wlan {
+		compatible = "wlan-platdata";
+		wifi_chip_type = "ap6611";
+		scope,ap6611s;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_host_wake_irq>;
+		WIFI,host_wake_irq = <&gpio4 RK_PC5 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+
+	wireless_bluetooth: wireless-bluetooth {
+		compatible = "bluetooth-platdata";
+		clocks = <&hym8563>;
+		clock-names = "ext_clock";
+		uart_rts_gpios = <&gpio1 RK_PA2 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default", "rts_gpio";
+		pinctrl-0 = <&uart6m1_rtsn &bt_reset_gpio &bt_wake_gpio &bt_irq_gpio>;
+		pinctrl-1 = <&uart6_gpios>;
+		BT,reset_gpio = <&gpio4 RK_PC2 GPIO_ACTIVE_HIGH>;
+		BT,wake_gpio = <&gpio2 RK_PB6 GPIO_ACTIVE_HIGH>;
+		BT,wake_host_irq = <&gpio2 RK_PC1 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+
 	vcc_3v3_s0: vcc-3v3-s0 {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc_3v3_s0";
@@ -174,6 +229,7 @@
 	};
 
 	vbus5v0_typec: vbus5v0-typec {
+		/* CN20 下层 USB3.0/HDC 调试口 TYPEC_VBUS_EN：GPIO4_A3 高电平开启 5 V。 */
 		compatible = "regulator-fixed";
 		regulator-name = "vbus5v0_typec";
 		regulator-min-microvolt = <5000000>;
@@ -186,6 +242,7 @@
 	};
 
 	vcc5v0_usb30_otg: vcc5v0-usb30-otg {
+		/* CN20 上层 USB3.0 USB30_OTG_PWR_EN：GPIO4_A4 高电平开启 5 V。 */
 		compatible = "regulator-fixed";
 		regulator-name = "vcc5v0_usb30_otg";
 		regulator-min-microvolt = <5000000>;
@@ -200,6 +257,7 @@
 	};
 
 	vcc5v0_usb20_hub: vcc5v0-usb20-hub {
+		/* CN26 USB20_HUB_PWR_EN：GPIO4_A5 高电平开启 HUB/摄像头 5 V。 */
 		compatible = "regulator-fixed";
 		regulator-name = "vcc5v0_usb20_hub";
 		regulator-min-microvolt = <5000000>;
@@ -214,6 +272,7 @@
 	};
 
 	vcc5v0_usb20_host: vcc5v0-usb20-host {
+		/* CN21 USB2.0 接口：GPIO3_D0 高电平开启外部 5 V。 */
 		compatible = "regulator-fixed";
 		regulator-name = "vcc5v0_usb20_host";
 		regulator-min-microvolt = <5000000>;
@@ -221,13 +280,74 @@
 		regulator-always-on;
 		enable-active-high;
 		regulator-boot-on;
-		gpio = <&gpio2 RK_PC3 GPIO_ACTIVE_HIGH>;
+		gpio = <&gpio3 RK_PD0 GPIO_ACTIVE_HIGH>;
 		vin-supply = <&vcc5v0_usb_s0>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&vcc5v0_usb20_host_en>;
 	};
 
+	vcc5v0_fan: vcc5v0-fan {
+		/* CN10 FAN_CTRL（GPIO1_C4/PWM11_IR_M2）：高电平开启风扇。 */
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_fan";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio1 RK_PC4 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb_s0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fan_ctrl>;
+	};
+
+	vcc5v0_sub_board: vcc5v0-sub-board {
+		/* CN22A/CN23 上层子板供电：GMAC0_RXD1/GPIO2_C2，高电平开启。 */
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_sub_board";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio2 RK_PC2 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb_s0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sub_board_pwr_en>;
+	};
+
+	vcc5v0_hdmi_disp: vcc5v0-hdmi-disp {
+		/* CN22A/CN23 下层 14 寸 HDMI 显示屏供电：GPIO1_B0，高电平开启。 */
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_hdmi_disp";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio1 RK_PB0 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb_s0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hdmi_disp_pwr_en>;
+	};
+
+	vcc5v0_rk3568: vcc5v0-rk3568 {
+		/* CN24 上层 RK3568 供电：GPIO1_B1，高电平开启。 */
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_rk3568";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio1 RK_PB1 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb_s0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&rk3568_pwr_en>;
+	};
+
 	vcc3v3_m2_pcie: vcc3v3-m2-pcie {
+		/* M.2 M-Key 未安装；GPIO2_C5 保留为充电状态输入，故本电源节点禁用。 */
 		compatible = "regulator-fixed";
 		regulator-name = "vcc3v3_m2_pcie";
 		regulator-min-microvolt = <3300000>;
@@ -239,6 +359,8 @@
 		vin-supply = <&vcc12v_dcin>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&vcc3v3_m2_pcie_en>;
+		/* 扩展板没有 M.2 M-Key，禁用该电源输出。 */
+		status = "disabled";
 	};
 
 	vcc3v3_pciex4: vcc3v3-pciex4 {
@@ -323,53 +445,30 @@
 		status = "okay";
 		compatible = "rockchip,multicodecs-card";
 		rockchip,card-name = "rockchip-es8388";
-		hp-det-gpio = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
-		hp-con-gpio = <&gpio0 RK_PC7 GPIO_ACTIVE_HIGH>;
+		/*
+		 * SPK_CTR/GPIO3_D5 交给声卡驱动管理：DAPM 在扬声器上电时
+		 * 拉高、下电时拉低。不要在 default pinctrl 中固定输出电平，
+		 * 否则可能覆盖播放期间的功放使能状态。
+		 */
 		spk-con-gpio = <&gpio3 RK_PD5 GPIO_ACTIVE_HIGH>;
-		io-channels = <&saradc 4>;
-		io-channel-names = "adc-detect";
-		keyup-threshold-microvolt = <1800000>;
-		poll-interval = <100>;
 		rockchip,format = "i2s";
 		rockchip,mclk-fs = <256>;
 		rockchip,cpu = <&i2s0_8ch>;
 		rockchip,codec = <&es8388>;
 		rockchip,audio-routing =
-			"Headphone", "LOUT1",
-			"Headphone", "ROUT1",
 			"Speaker", "LOUT2",
 			"Speaker", "ROUT2",
-			"Headphone", "Headphone Power",
-			"Headphone", "Headphone Power",
-			"Speaker", "Speaker Power",
 			"Speaker", "Speaker Power",
 			"LINPUT1", "Main Mic",
 			"LINPUT2", "Main Mic",
 			"RINPUT1", "Headset Mic",
 			"RINPUT2", "Headset Mic";
-		pinctrl-names = "default";
-		pinctrl-0 = <&hp_det>;
-		play-pause-key {
-			label = "playpause";
-			linux,code = <KEY_PLAYPAUSE>;
-			press-threshold-microvolt = <2000>;
-		};
-
-		previous-song-key {
-			label = "previoussong";
-			linux,code = <KEY_PREVIOUSSONG>;
-			press-threshold-microvolt = <145000>;
-		};
-
-		next-song-key {
-			label = "nextsong";
-			linux,code = <KEY_NEXTSONG>;
-			press-threshold-microvolt = <290000>;
-		};
 	};
 
 	fan: pwm-fan {
+		/* FAN_CTRL 按表格要求改为静态 GPIO 高电平，关闭 PWM11 复用。 */
 		compatible = "pwm-fan";
+		status = "disabled";
 		#cooling-cells = <2>;
 		pwms = <&pwm11 0 5000 0>;
 		cooling-levels = <0 100 150 200 255>;
@@ -384,6 +483,8 @@
 	test-power {
 		status = "okay";
 	};
+
+
 };
 
 &rockchip_suspend {
@@ -406,14 +507,14 @@
 };
 
 &i2c2 {
-	status = "okay";
+	status = "disabled";
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c2m4_xfer>;
 };
 
 &pwm11 {
-	pinctrl-0 = <&pwm11m2_pins>;
-	status = "okay";
+	/* GPIO1_C4 改作 FAN_CTRL，不能再由 PWM11_IR_M2 占用。 */
+	status = "disabled";
 };
 
 &av1d {
@@ -540,7 +641,7 @@
 		};
 	};
 
-	/* Typec Controller Fusb302 */
+	/* Typec Controller Fusb302 - disabled, hardware uses direct USB-A */
 	usbc0: fusb302@22 {
 		compatible = "fcs,fusb302";
 		reg = <0x22>;
@@ -549,62 +650,7 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&fusb302_int>;
 		vbus-supply = <&vbus5v0_typec>;
-		status = "okay";
-
-		ports {
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			port@0 {
-				reg = <0>;
-				usbc0_role_sw: endpoint@0 {
-					remote-endpoint = <&dwc3_0_role_switch>;
-				};
-			};
-		};
-
-		usb_con: connector {
-			compatible = "usb-c-connector";
-			label = "USB-C";
-			data-role = "dual";
-			power-role = "dual";
-			try-power-role = "sink";
-			op-sink-microwatt = <1000000>;
-			sink-pdos =
-				<PDO_FIXED(5000, 1000, PDO_FIXED_USB_COMM)>;
-			source-pdos =
-				<PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
-
-			altmodes {
-				#address-cells = <1>;
-				#size-cells = <0>;
-
-				altmode@0 {
-					reg = <0>;
-					svid = <0xff01>;
-					vdo = <0xffffffff>;
-				};
-			};
-
-			ports {
-				#address-cells = <1>;
-				#size-cells = <0>;
-
-				port@0 {
-					reg = <0>;
-					usbc0_orien_sw: endpoint {
-						remote-endpoint = <&usbdp_phy0_orientation_switch>;
-					};
-				};
-
-				port@1 {
-					reg = <1>;
-					dp_altmode_mux: endpoint {
-						remote-endpoint = <&usbdp_phy0_dp_altmode_mux>;
-					};
-				};
-			};
-		};
+		status = "disabled";
 	};
 };
 
@@ -985,6 +1031,25 @@
 	};
 };
 
+/*
+ * I2C 是开漏总线，SCL 和 SDA 都必须有上拉才能可靠回到高电平。
+ * V20 原理图未找到野火底板 I2C7_M0 网络中的外部上拉；使用
+ * pull-none 时，ES8388 的读地址阶段返回 -ENXIO。#31 同时为
+ * GPIO1_D0/SCL 和 GPIO1_D1/SDA 启用内部弱上拉后，0x11 显示 UU，
+ * rockchip-es8388 声卡成功注册，因此保留该板级修复。
+ *
+ * pcfg_pull_up_smt 只启用内部弱上拉和施密特输入，不会把 I2C 引脚
+ * 配置成推挽输出。后续硬件版本仍应在 1.8 V I/O 电源域增加合适的
+ * 外部上拉电阻，内部弱上拉不应作为量产硬件的唯一上拉来源。
+ */
+&i2c7m0_xfer {
+	rockchip,pins =
+		/* GPIO1_D0，复用功能 9：I2C7_SCL_M0 */
+		<1 RK_PD0 9 &pcfg_pull_up_smt>,
+		/* GPIO1_D1，复用功能 9：I2C7_SDA_M0 */
+		<1 RK_PD1 9 &pcfg_pull_up_smt>;
+};
+
 &i2c7 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c7m0_xfer>;
@@ -1019,6 +1084,30 @@
 };
 
 &tsadc {
+	status = "okay";
+};
+
+&sdio {
+	max-frequency = <50000000>;
+	bus-width = <4>;
+	no-sd;
+	no-mmc;
+	disable-wp;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	sd-uhs-sdr50;
+	non-removable;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	vmmc-supply = <&vcc_3v3_s0>;
+	vqmmc-supply = <&vcc_1v8_s3>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdiom0_pins>;
+	status = "okay";
+};
+
+&uart6 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart6m1_xfer &uart6m1_ctsn>;
 	status = "okay";
 };
 
@@ -1235,14 +1324,13 @@
 	status = "okay";
 };
 
-&gmac0 {
-	/* Use rgmii-rxid mode to disable rx delay inside Soc */
+/* GMAC0 未使用：扩展板 GMAC0_TXD0 (GPIO2_PB6) 连接的是 AP6611S WiFi 模块，不是以太网 PHY */
+/* &gmac0 {
 	phy-mode = "rgmii-rxid";
 	clock_in_out = "output";
 
 	snps,reset-gpio = <&gpio3 RK_PC0 GPIO_ACTIVE_LOW>;
 	snps,reset-active-low;
-	/* Reset time is 20ms, 100ms for rtl8211f */
 	snps,reset-delays-us = <0 20000 100000>;
 
 	pinctrl-names = "default";
@@ -1253,11 +1341,9 @@
 			 &gmac0_rgmii_bus>;
 
 	tx_delay = <0x26>;
-	/* rx_delay = <0x4f>; */
-
 	phy-handle = <&rgmii_phy0>;
 	status = "okay";
-};
+}; */
 
 &gmac1 {
 	/* Use rgmii-rxid mode to disable rx delay inside Soc */
@@ -1274,7 +1360,8 @@
 			 &gmac1_tx_bus2
 			 &gmac1_rx_bus2
 			 &gmac1_rgmii_clk
-			 &gmac1_rgmii_bus>;
+			 &gmac1_rgmii_bus
+			 &gmac1_phy_reset>;
 
 	tx_delay = <0x18>;
 	/* rx_delay = <0x4f>; */
@@ -1283,7 +1370,8 @@
 	status = "okay";
 };
 
-&mdio0 {
+/* GMAC0 未使用：对应的 PHY 节点也注释掉 */
+/* &mdio0 {
 	rgmii_phy0: phy@0 {
 		compatible = "ethernet-phy-ieee802.3-c22";
 		reg = <0x0>;
@@ -1294,10 +1382,10 @@
 				 JL2XXX_LED2_LINK10   | \
 				 JL2XXX_LED2_LINK100  | \
 				 JL2XXX_LED2_LINK1000 | \
-				 JL2XXX_LED2_ACTIVITY )>; //JL PHY
-		realtek,led-data = <0x6d60>;  //8211F phy
+				 JL2XXX_LED2_ACTIVITY )>;
+		realtek,led-data = <0x6d60>;
 	};
-};
+}; */
 
 &mdio1 {
 	rgmii_phy1: phy@1 {
@@ -1324,9 +1412,8 @@
 // PCIe30 Port0: M.2 M-Key
 &pcie3x4 {
 	num-lanes = <2>;
-	vpcie3v3-supply = <&vcc3v3_m2_pcie>;
-	reset-gpios = <&gpio4 RK_PB6 GPIO_ACTIVE_HIGH>;
-	status = "okay";
+	/* 扩展板没有 M.2 M-Key，禁用 PCIe3x4 控制器。 */
+	status = "disabled";
 };
 
 // PCIe30 Port1: PCIe-64P
@@ -1343,8 +1430,9 @@
 
 // SATA
 &sata0{
-	status = "okay";
+	status = "disabled";
 };
+
 
 /* SATA30_HOST1/PCIe20x1_0 Combo PHY */
 &combphy1_ps {
@@ -1372,35 +1460,17 @@
 	status = "okay";
 };
 
-/* USB3.0_OTG/DP1.4 Combo PHY0 */
+/* USB3.0_OTG/DP1.4 Combo PHY0 - disabled, hardware uses direct USB-A */
 &usbdp_phy0 {
-	orientation-switch;
-	svid = <0xff01>;
-	sbu1-dc-gpios = <&gpio1 RK_PB0 GPIO_ACTIVE_HIGH>;
-	sbu2-dc-gpios = <&gpio1 RK_PB1 GPIO_ACTIVE_HIGH>;
-	status = "okay";
-
-	port {
-		#address-cells = <1>;
-		#size-cells = <0>;
-		usbdp_phy0_orientation_switch: endpoint@0 {
-			reg = <0>;
-			remote-endpoint = <&usbc0_orien_sw>;
-		};
-
-		usbdp_phy0_dp_altmode_mux: endpoint@1 {
-			reg = <1>;
-			remote-endpoint = <&dp_altmode_mux>;
-		};
-	};
+	status = "disabled";
 };
 
 &usbdp_phy0_u3 {
-	status = "okay";
+	status = "disabled";
 };
 
 &usbdp_phy0_dp {
-	status = "okay";
+	status = "disabled";
 };
 
 /* USB3.0 OTG0 Controller  */
@@ -1409,18 +1479,14 @@
 };
 
 &usbdrd_dwc3_0 {
-	dr_mode = "otg";
-	usb-role-switch;
-
+	/* USB-A ADB 使用 USB2.0 peripheral，不使用 Type-C role switch。 */
+	dr_mode = "peripheral";
+	phys = <&u2phy0_otg>;
+	phy-names = "usb2-phy";
+	phy_type = "utmi_wide";
+	linux,sysdev_is_parent;
+	maximum-speed = "high-speed";
 	status = "okay";
-	port {
-		#address-cells = <1>;
-		#size-cells = <0>;
-		dwc3_0_role_switch: endpoint@0 {
-			reg = <0>;
-			remote-endpoint = <&usbc0_role_sw>;
-		};
-	};
 };
 
 /* USB2.0 PHY0 */
@@ -1429,7 +1495,8 @@
 };
 
 &u2phy0_otg {
-	rockchip,typec-vbus-det;
+	rockchip,sel-pipe-phystatus;
+	vbus-supply = <&vcc5v0_usb30_otg>;
 	status = "okay";
 };
 
@@ -1560,15 +1627,45 @@
 };
 
 &pinctrl {
-	hym8563 {
-		hym8563_int: hym8563-int {
-			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_up>;
+
+	wireless-bluetooth {
+		uart6_gpios: uart6-gpios {
+			rockchip,pins = <1 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		bt_reset_gpio: bt-reset-gpio {
+			rockchip,pins = <4 RK_PC2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		bt_wake_gpio: bt-wake-gpio {
+			rockchip,pins = <2 RK_PB6 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		bt_irq_gpio: bt-irq-gpio {
+			rockchip,pins = <2 RK_PC1 RK_FUNC_GPIO &pcfg_pull_down>;
 		};
 	};
 
-	headphone {
-		hp_det: hp-det {
-			rockchip,pins = <0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+	wireless-wlan {
+		wifi_enable_h: wifi-enable-h {
+			rockchip,pins = <4 RK_PC4 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		wifi_host_wake_irq: wifi-host-wake-irq {
+			rockchip,pins = <4 RK_PC5 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	gmac1 {
+		gmac1_phy_reset: gmac1-phy-reset {
+			rockchip,pins = <3 RK_PC1 RK_FUNC_GPIO &pcfg_pull_up>;
+			/* GPIO3_PC1 = RTL8211F RESETB，GPIO 模式 + 内部上拉 */
+		};
+	};
+
+	hym8563 {
+		hym8563_int: hym8563-int {
+			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_up>;
 		};
 	};
 
@@ -1578,19 +1675,20 @@
 		};
 
 		typec_vbus_en: typec-vbus-en {
-			rockchip,pins = <4 RK_PA3 RK_FUNC_GPIO &pcfg_pull_none>;
+			rockchip,pins = <4 RK_PA3 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
 		};
 
 		vcc5v0_usb30_otg_en: vcc5v0-usb30-otg-en {
-			rockchip,pins = <4 RK_PA4 RK_FUNC_GPIO &pcfg_pull_none>;
+			rockchip,pins = <4 RK_PA4 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
 		};
 
 		vcc5v0_usb20_hub_en: vcc5v0-usb20-hub-en {
-			rockchip,pins = <4 RK_PA5 RK_FUNC_GPIO &pcfg_pull_none>;
+			rockchip,pins = <4 RK_PA5 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
 		};
 
 		vcc5v0_usb20_host_en: vcc5v0-usb20-host-en {
-			rockchip,pins = <2 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>;
+			/* GPIO3_D0 为普通 GPIO 输出，驱动 CN21 电源开关 EN。 */
+			rockchip,pins = <3 RK_PD0 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
 		};
 
 		vcc3v3_m2_pcie_en: vcc3v3-m2-pcie-en {
@@ -1630,5 +1728,54 @@
 		sys_led_pin: sys-led-pin {
 			rockchip,pins = <1 RK_PC6 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
+	};
+	/* 表格中的电源使能脚：复位默认低，Linux 初始化为 GPIO 输出高。 */
+	fan_ctrl: fan-ctrl {
+		rockchip,pins = <1 RK_PC4 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
+	};
+
+	sub_board_pwr_en: sub-board-pwr-en {
+		/* GMAC0_RXD1 复用为 GPIO2_C2 后输出高电平。 */
+		rockchip,pins = <2 RK_PC2 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
+	};
+
+	hdmi_disp_pwr_en: hdmi-disp-pwr-en {
+		rockchip,pins = <1 RK_PB0 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
+	};
+
+	rk3568_pwr_en: rk3568-pwr-en {
+		rockchip,pins = <1 RK_PB1 RK_FUNC_GPIO &pcfg_output_high_pull_up>;
+	};
+
+	/* 表格中的状态检测脚：输入模式，默认/空闲状态由内部上拉保持高。 */
+	charge_status: charge-status {
+		rockchip,pins = <2 RK_PC5 RK_FUNC_GPIO &pcfg_pull_up>;
+	};
+
+	pcie_prsnt: pcie-prsnt {
+		rockchip,pins = <4 RK_PB1 RK_FUNC_GPIO &pcfg_pull_up>;
+	};
+};
+&gpio2 {
+	/* GPIO2_C5/M2PCIE_PWR_EN：充电芯片状态输入，内部上拉。 */
+	charge_status0 {
+		gpio-hog;
+		gpios = <RK_PC5 GPIO_ACTIVE_HIGH>;
+		input;
+		pinctrl-names = "default";
+		pinctrl-0 = <&charge_status>;
+		line-name = "charge-status0";
+	};
+};
+
+&gpio4 {
+	/* GPIO4_B1/PCIE30X2_PRSNTn：设备存在状态输入，内部上拉。 */
+	pcie_prsnt {
+		gpio-hog;
+		gpios = <RK_PB1 GPIO_ACTIVE_HIGH>;
+		input;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pcie_prsnt>;
+		line-name = "pcie-prsnt";
 	};
 };
