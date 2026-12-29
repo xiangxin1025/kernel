@@ -1626,6 +1626,15 @@
 	status = "okay";
 };
 
+/* Keep DDC usable across HPD glitches on this custom board. */
+&hdmi0 {
+	rockchip,ddc-ignore-hpd;
+};
+
+&hdmi1 {
+	rockchip,ddc-ignore-hpd;
+};
+
 &pinctrl {
 
 	wireless-bluetooth {

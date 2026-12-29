@@ -47,6 +47,11 @@ Optional properties
 - skip-check-420-mode: If need skip check yuv420 mode valid, set this property.
 - hdcp1x-enable: enable hdcp1.x, enable if defined, disable if not defined
 - scramble-low-rates: if defined enable scarmble when tmdsclk less than 340Mhz
+- rockchip,ddc-ignore-hpd: Boolean, only supported by the DW HDMI QP driver.
+  Continue internal DDC transfers when HPD is low on boards with unreliable
+  HPD signalling. Connector hotplug detection is unaffected. DDC retries and
+  timeouts still apply, so detecting a disconnected sink during a transfer
+  may take longer. If absent, DDC transfers abort when HPD is not connected.
 
 Optional pinctrl entry:
 - If you have both a "unwedge" and "default" pinctrl entry, dw_hdmi

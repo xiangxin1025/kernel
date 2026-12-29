@@ -294,6 +294,7 @@ struct dw_hdmi_qp {
 	bool cec_enable;
 	bool allm_enable;
 	bool support_hdmi;
+	bool ddc_ignore_hpd;
 	bool skip_connector;
 	bool force_kernel_output;	/* force kernel hdmi output specific resolution */
 	int force_output;		/* force hdmi/dvi output mode */
@@ -1051,7 +1052,8 @@ static int dw_hdmi_i2c_read(struct dw_hdmi_qp *hdmi,
 		}
 
 		while (retry > 0) {
-			if (hdmi->phy.ops->read_hpd(hdmi, hdmi->phy.data) !=
+			if (!hdmi->ddc_ignore_hpd &&
+			    hdmi->phy.ops->read_hpd(hdmi, hdmi->phy.data) !=
 			    connector_status_connected) {
 				dev_dbg(hdmi->dev, "hdmi disconnect, stop ddc read\n");
 				return -EPERM;
@@ -1136,7 +1138,8 @@ static int dw_hdmi_i2c_write(struct dw_hdmi_qp *hdmi,
 		retry = 100;
 
 		while (retry > 0) {
-			if (hdmi->phy.ops->read_hpd(hdmi, hdmi->phy.data) !=
+			if (!hdmi->ddc_ignore_hpd &&
+			    hdmi->phy.ops->read_hpd(hdmi, hdmi->phy.data) !=
 			    connector_status_connected) {
 				dev_dbg(hdmi->dev, "hdmi disconnect, stop ddc write\n");
 				return -EPERM;
@@ -4181,6 +4184,8 @@ __dw_hdmi_probe(struct platform_device *pdev,
 	hdmi->connector.stereo_allowed = 1;
 	hdmi->plat_data = plat_data;
 	hdmi->dev = dev;
+	/* Some boards have unreliable HPD while DDC remains usable. */
+	hdmi->ddc_ignore_hpd = of_property_read_bool(np, "rockchip,ddc-ignore-hpd");
 	hdmi->sample_rate = 48000;
 	hdmi->disabled = true;
 
