@@ -1,0 +1,28 @@
+内核编译说明
+
+1. 当前这个 Git 项目管理的是 Linux 内核源码。
+   本地目录：/home/scope/LubanCat_SDK/kernel-5.10
+   origin 地址：https://github.com/LubanCat/kernel
+
+2. 当前使用的内核编译脚本是：
+   /home/scope/LubanCat_SDK/device/rockchip/common/scripts/mk-kernel.sh
+   它负责组织内核配置、编译内核和设备树，以及打包启动镜像。
+
+3. 这个脚本属于另一个独立的 Git 项目，不在内核源码仓库里。
+   脚本所在仓库：/home/scope/LubanCat_SDK/device/rockchip
+   origin 地址：https://github.com/LubanCat/device_rockchip
+   脚本在该仓库中的路径：common/scripts/mk-kernel.sh
+
+4. 编译时，在终端执行：
+   cd /home/scope/LubanCat_SDK
+   ./build.sh kernel
+   SDK 会通过上述脚本完成内核构建。
+
+5. 当前构建生成的启动镜像入口是：
+   /home/scope/LubanCat_SDK/output/firmware/boot.img
+   这个文件是一个链接，实际指向：
+   /home/scope/LubanCat_SDK/kernel-5.10/extboot.img
+
+6. 修改内核源码或内核配置，提交到 kernel-5.10 仓库。
+   修改 mk-kernel.sh 编译脚本，提交到 device/rockchip 仓库。
+   两个仓库的修改需要分别提交。
