@@ -749,14 +749,11 @@ static int es8323_probe(struct snd_soc_component *component)
 	struct es8323_priv *es8323 = snd_soc_component_get_drvdata(component);
 	int ret = 0;
 
-	es8323->mclk = devm_clk_get(component->dev, "mclk");
-	if (IS_ERR(es8323->mclk)) {
-		dev_err(component->dev, "%s mclk is missing or invalid\n", __func__);
-		return PTR_ERR(es8323->mclk);
-	}
 	ret = clk_prepare_enable(es8323->mclk);
-	if (ret)
+	if (ret) {
+		dev_err(component->dev, "failed to enable mclk: %d\n", ret);
 		return ret;
+	}
 	es8323->component = component;
 
 	ret = es8323_reset(component);
@@ -838,13 +835,38 @@ static const struct regmap_config es8323_regmap_config = {
 	.use_single_write = true,
 };
 
+static int es8323_i2c_read_reg(struct i2c_client *i2c, u8 reg, u8 *val)
+{
+	struct i2c_msg msgs[] = {
+		{
+			.addr = i2c->addr,
+			.flags = 0,
+			.len = 1,
+			.buf = &reg,
+		}, {
+			.addr = i2c->addr,
+			.flags = I2C_M_RD,
+			.len = 1,
+			.buf = val,
+		},
+	};
+	int ret;
+
+	ret = i2c_transfer(i2c->adapter, msgs, ARRAY_SIZE(msgs));
+	if (ret == ARRAY_SIZE(msgs))
+		return 0;
+
+	return ret < 0 ? ret : -EIO;
+}
+
 static int es8323_i2c_probe(struct i2c_client *i2c,
 			    const struct i2c_device_id *id)
 {
 	struct es8323_priv *es8323;
-	int ret = -1;
+	int ret, pointer_ret, current_read_ret;
 	struct i2c_adapter *adapter = to_i2c_adapter(i2c->dev.parent);
-	char reg;
+	u8 reg = ES8323_DACCONTROL18;
+	u8 val;
 
 	if (!i2c_check_functionality(adapter, I2C_FUNC_I2C)) {
 		dev_warn(&adapter->dev,
@@ -862,12 +884,52 @@ static int es8323_i2c_probe(struct i2c_client *i2c,
 
 	i2c_set_clientdata(i2c, es8323);
 
-	reg = ES8323_DACCONTROL18;
-	ret = i2c_master_recv(i2c, &reg, 1);
-	if (ret < 0) {
-		dev_err(&i2c->dev, "i2c recv Failed\n");
-		return ret;
+	es8323->mclk = devm_clk_get(&i2c->dev, "mclk");
+	if (IS_ERR(es8323->mclk))
+		return dev_err_probe(&i2c->dev, PTR_ERR(es8323->mclk),
+				     "mclk is missing or invalid\n");
+
+	/*
+	 * Temporarily enable MCLK while checking that the codec is reachable. This
+	 * matches the clock condition used by the component probe and also lets us
+	 * report the actual rate. Disable it again before component registration,
+	 * so this check adds no persistent clock reference and does not change the
+	 * existing ASoC playback clock lifecycle.
+	 */
+	ret = clk_prepare_enable(es8323->mclk);
+	if (ret)
+		return dev_err_probe(&i2c->dev, ret,
+				     "failed to enable mclk\n");
+
+	dev_info(&i2c->dev, "probe mclk rate: %lu Hz\n",
+		 clk_get_rate(es8323->mclk));
+
+	/*
+	 * Select a known register explicitly.  A plain i2c_master_recv() is a
+	 * current-address read: it does not send @reg and therefore cannot
+	 * guarantee that the returned byte belongs to DACCONTROL18.
+	 */
+	ret = es8323_i2c_read_reg(i2c, reg, &val);
+	if (ret) {
+		/*
+		 * Keep the failed combined transfer as the probe result, but issue
+		 * two harmless diagnostic transfers so the next boot log tells us
+		 * whether the write-address phase or only the read phase NACKs.
+		 */
+		pointer_ret = i2c_master_send(i2c, &reg, 1);
+		current_read_ret = i2c_master_recv(i2c, &val, 1);
+		dev_err(&i2c->dev,
+			"I2C diagnostics: combined=%d, pointer-write=%d, current-read=%d\n",
+			ret, pointer_ret, current_read_ret);
 	}
+	clk_disable_unprepare(es8323->mclk);
+	if (ret)
+		return dev_err_probe(&i2c->dev, ret,
+				     "failed to read register 0x%02x at address 0x%02x\n",
+				     ES8323_DACCONTROL18, i2c->addr);
+
+	dev_dbg(&i2c->dev, "detected codec, register 0x%02x = 0x%02x\n",
+		ES8323_DACCONTROL18, val);
 
 	ret = devm_snd_soc_register_component(&i2c->dev,
 					      &soc_codec_dev_es8323,
