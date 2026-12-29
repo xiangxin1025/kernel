@@ -75,6 +75,14 @@ properties:
     description:
       SCL frequency to use (in Hz). If omitted, 100kHz is used.
 
+  rockchip,disable-auto-stop:
+    type: boolean
+    description:
+      Use the interrupt-driven transfer state machine instead of hardware
+      auto-stop on I2C controller version 5 or later. This can be used to
+      diagnose NACK reporting on a particular bus. If absent, the driver
+      keeps the default hardware auto-stop behaviour.
+
   i2c-scl-rising-time-ns:
     default: 1000
     description:

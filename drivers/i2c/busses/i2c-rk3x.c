@@ -1374,6 +1374,27 @@ static unsigned int rk3x_i2c_get_version(struct rk3x_i2c *i2c)
 	return version;
 }
 
+static void rk3x_i2c_init_autostop(struct rk3x_i2c *i2c)
+{
+	if (rk3x_i2c_get_version(i2c) < RK_I2C_VERSION5)
+		return;
+
+	/*
+	 * RK3588 I2C v5 normally completes short transfers using the hardware
+	 * auto-stop path.  Some boards need the interrupt-driven state machine
+	 * while diagnosing NACK reporting; allow that to be selected per bus so
+	 * unrelated adapters keep the vendor default.
+	 */
+	if (device_property_read_bool(i2c->dev,
+				      "rockchip,disable-auto-stop")) {
+		dev_info(i2c->dev,
+			 "hardware auto-stop disabled by firmware property\n");
+		return;
+	}
+
+	i2c->autostop_supported = true;
+}
+
 static int rk3x_i2c_of_get_bus_id(struct device *dev, struct rk3x_i2c *priv)
 {
 	int bus_id = -1;
@@ -1555,8 +1576,7 @@ static void rk3x_i2c_tb_cb(void *data)
 		device_property_read_u32(i2c->dev, "i2c,clk-rate", (u32 *)&clk_rate);
 
 	rk3x_i2c_adapt_div(i2c, clk_rate);
-	if (rk3x_i2c_get_version(i2c) >= RK_I2C_VERSION5)
-		i2c->autostop_supported = true;
+	rk3x_i2c_init_autostop(i2c);
 	enable_irq(i2c->irq);
 }
 
@@ -1721,8 +1741,7 @@ static int rk3x_i2c_probe(struct platform_device *pdev)
 
 		rk3x_i2c_adapt_div(i2c, clk_rate);
 
-		if (rk3x_i2c_get_version(i2c) >= RK_I2C_VERSION5)
-			i2c->autostop_supported = true;
+		rk3x_i2c_init_autostop(i2c);
 	}
 
 	ret = i2c_add_numbered_adapter(&i2c->adap);
