@@ -486,7 +486,10 @@ static struct proc_dir_entry *bluetooth_dir, *sleep_dir;
 static ssize_t bluesleep_read_proc_lpm(struct file *file, char __user *buffer,
 				       size_t count, loff_t *data)
 {
-	return sprintf(buffer, "unsupported to read\n");
+	static const char message[] = "unsupported to read\n";
+
+	return simple_read_from_buffer(buffer, count, data, message,
+				       sizeof(message) - 1);
 }
 
 static ssize_t bluesleep_write_proc_lpm(struct file *file,
@@ -500,7 +503,10 @@ static ssize_t bluesleep_read_proc_btwrite(struct file *file,
 					   char __user *buffer, size_t count,
 					   loff_t *data)
 {
-	return sprintf(buffer, "unsupported to read\n");
+	static const char message[] = "unsupported to read\n";
+
+	return simple_read_from_buffer(buffer, count, data, message,
+				       sizeof(message) - 1);
 }
 
 static ssize_t bluesleep_write_proc_btwrite(struct file *file,
@@ -531,19 +537,12 @@ static ssize_t bluesleep_read_proc_powerupkey(struct file *file,
 	struct rfkill_rk_data *rfkill = g_rfkill;
 	char src[2];
 
-	if (*data >= 1)
-		return 0;
-
 	if (!rfkill)
 		return -EFAULT;
 
 	src[0] = rfkill->enable_power_key ? '1' : '0';
 	src[1] = '\n';
-	if (copy_to_user(buffer, src, 2))
-		return -EFAULT;
-	*data = 1;
-
-	return 2;
+	return simple_read_from_buffer(buffer, count, data, src, sizeof(src));
 }
 
 static ssize_t bluesleep_write_proc_powerupkey(struct file *file,
